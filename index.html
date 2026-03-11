@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Neon Space Survivor - Fixed Style</title>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --neon-blue: #00f3ff;
+            --neon-pink: #ff00ff;
+            --neon-purple: #bc13fe;
+            --neon-red: #ff0033;
+            --neon-green: #39ff14;
+            --bg-dark: #000000;
+        }
+
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #000 !important;
+            font-family: 'Orbitron', sans-serif;
+            color: white;
+            user-select: none;
+            touch-action: none;
+        }
+
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            background: #000 !important;
+        }
+
+        #ui-layer {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            right: 20px;
+            pointer-events: none;
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            z-index: 10;
+        }
+
+        .stats-box {
+            background: rgba(0, 0, 0, 0.9);
+            padding: 10px 20px;
+            border-radius: 8px;
+            border-left: 4px solid var(--neon-blue);
+        }
+
+        #score-val { font-size: 32px; color: var(--neon-blue); text-shadow: 0 0 10px var(--neon-blue); }
+        #level-val { font-size: 18px; color: var(--neon-green); margin-top: 5px; }
+        #kills-val { font-size: 14px; color: #aaa; }
+
+        #progress-container {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 80%;
+            height: 6px;
+            background: rgba(255,255,255,0.1);
+            border-radius: 3px;
+            overflow: hidden;
+        }
+        #progress-bar {
+            width: 0%;
+            height: 100%;
+            background: linear-gradient(90deg, var(--neon-blue), var(--neon-pink));
+        }
+
+        #lives-container { display: flex; gap: 8px; }
+        .heart {
+            width: 20px;
+            height: 20px;
+            background: var(--neon-red);
+            clip-path: polygon(50% 0%, 100% 35%, 82% 100%, 50% 80%, 18% 100%, 0% 35%);
+        }
+
+        #overlay {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0, 0, 0, 0.98);
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            z-index: 100;
+        }
+
+        .btn {
+            padding: 15px 40px; font-size: 20px; background: transparent;
+            border: 2px solid var(--neon-blue); color: var(--neon-blue);
+            cursor: pointer; transition: 0.3s; margin-top: 20px;
+        }
+        .btn:hover { background: var(--neon-blue); color: black; }
+
+        .hidden { display: none !important; }
+        #win-msg { color: var(--neon-green); text-align: center; font-size: 24px; line-height: 1.6; }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <div id="ui-layer">
+        <div class="stats-box">
+            <div id="score-val">0</div>
+            <div id="level-val">LEVEL 1</div>
+            <div id="kills-val">Kills: 0 / 50</div>
+        </div>
+        <div id="lives-container">
+            <div class="heart"></div>
+            <div class="heart"></div>
+            <div class="heart"></div>
+        </div>
+    </div>
+
+    <div id="progress-container"><div id="progress-bar"></div></div>
+
+    <div id="overlay">
+        <h1 id="title">NEON STORM</h1>
+        <div id="win-msg" class="hidden"></div>
+        <p id="final-score"></p>
+        <button id="start-btn" class="btn">ابدأ التحدي (50 قتيل)</button>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreVal = document.getElementById('score-val');
+    const levelVal = document.getElementById('level-val');
+    const killsVal = document.getElementById('kills-val');
+    const progressBar = document.getElementById('progress-bar');
+    const livesContainer = document.getElementById('lives-container');
+    const overlay = document.getElementById('overlay');
+    const startBtn = document.getElementById('start-btn');
+    const winMsg = document.getElementById('win-msg');
+    const titleEl = document.getElementById('title');
+
+    const FINAL_GOAL = 50;
+
+    let state = {
+        active: false,
+        score: 0,
+        kills: 0,
+        level: 1,
+        lives: 3,
+        timer: 0,
+        spawnRate: 80,
+        isFiring: false,
+        fireCooldown: 0,
+        fireRate: 8
+    };
+
+    let player, projectiles = [], enemies = [], particles = [], stars = [], texts = [], keys = {};
+
+    function speak(text) {
+        if (!('speechSynthesis' in window)) return;
+        const msg = new SpeechSynthesisUtterance();
+        msg.text = text;
+        msg.lang = 'ar-SA';
+        msg.rate = 1.8;
+        window.speechSynthesis.cancel();
+        window.speechSynthesis.speak(msg);
+    }
+
+    class Star {
+        constructor() { this.reset(); this.y = Math.random() * canvas.height; }
+        reset() { this.x = Math.random() * canvas.width; this.y = -10; this.size = Math.random() * 2; this.speed = Math.random() * 2 + 1; }
+        update() { this.y += this.speed; if (this.y > canvas.height) this.reset(); }
+        draw() { ctx.fillStyle = "rgba(255, 255, 255, 0.2)"; ctx.fillRect(this.x, this.y, this.size, this.size); }
+    }
+
+    class Player {
+        constructor() {
+            this.x = canvas.width / 2; this.y = canvas.height - 100;
+            this.targetX = this.x; this.targetY = this.y;
+            this.speed = 12;
+            this.invulnerable = 0;
+        }
+        draw() {
+            if (this.invulnerable % 10 > 5) return;
+            ctx.save();
+            ctx.translate(this.x, this.y);
+            ctx.fillStyle = "#fff";
+            ctx.shadowBlur = 10; ctx.shadowColor = "#00f3ff";
+            ctx.beginPath();
+            ctx.moveTo(0, -20); ctx.lineTo(-15, 15); ctx.lineTo(15, 15);
+            ctx.closePath(); ctx.fill();
+            ctx.restore();
+        }
+        update() {
+            if (keys['ArrowLeft'] || keys['a']) this.targetX -= this.speed;
+            if (keys['ArrowRight'] || keys['d']) this.targetX += this.speed;
+            if (keys['ArrowUp'] || keys['w']) this.targetY -= this.speed;
+            if (keys['ArrowDown'] || keys['s']) this.targetY += this.speed;
+
+            this.x += (this.targetX - this.x) * 0.22;
+            this.y += (this.targetY - this.y) * 0.22;
+
+            this.targetX = Math.max(20, Math.min(canvas.width - 20, this.targetX));
+            this.targetY = Math.max(20, Math.min(canvas.height - 20, this.targetY));
+            
+            if (this.invulnerable > 0) this.invulnerable--;
+            this.draw();
+        }
+    }
+
+    class Enemy {
+        constructor() {
+            this.x = Math.random() * (canvas.width - 60) + 30;
+            this.y = -50;
+            this.hp = Math.min(Math.floor(state.level / 2) + 1, 5);
+            this.speed = 2 + (state.level * 0.5);
+            this.radius = 20 + (Math.random() * 10);
+            this.angle = 0;
+            this.rotSpeed = (Math.random() - 0.5) * 0.1;
+            
+            const types = ['square', 'triangle', 'hexagon', 'circle'];
+            this.type = types[Math.floor(Math.random() * Math.min(state.level, types.length))];
+            
+            const colors = ["#ff00ff", "#bc13fe", "#ff0033", "#39ff14", "#00f3ff"];
+            this.color = colors[Math.floor(Math.random() * colors.length)];
+        }
+
+        draw() {
+            ctx.save();
+            ctx.translate(this.x, this.y);
+            ctx.rotate(this.angle);
+            ctx.strokeStyle = this.color;
+            ctx.shadowBlur = 10; ctx.shadowColor = this.color;
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            if (this.type === 'square') ctx.strokeRect(-this.radius, -this.radius, this.radius*2, this.radius*2);
+            else if (this.type === 'triangle') { ctx.moveTo(0, -this.radius); ctx.lineTo(this.radius, this.radius); ctx.lineTo(-this.radius, this.radius); ctx.closePath(); ctx.stroke(); }
+            else if (this.type === 'hexagon') { for(let i=0; i<6; i++) { const a = (Math.PI*2/6)*i; ctx.lineTo(Math.cos(a)*this.radius, Math.sin(a)*this.radius); } ctx.closePath(); ctx.stroke(); }
+            else { ctx.arc(0, 0, this.radius, 0, Math.PI*2); ctx.stroke(); }
+            ctx.restore();
+        }
+
+        update() {
+            this.y += this.speed;
+            this.angle += this.rotSpeed;
+            this.draw();
+        }
+    }
+
+    class Projectile {
+        constructor(x, y) { this.x = x; this.y = y; this.speed = 18; }
+        update() {
+            this.y -= this.speed;
+            ctx.fillStyle = "#00f3ff";
+            ctx.shadowBlur = 10; ctx.shadowColor = "#00f3ff";
+            ctx.fillRect(this.x - 4, this.y - 15, 8, 20);
+        }
+    }
+
+    const insults = ["يبن المرة!", "هجيلك تاني يخول!", "اخدت في عينك!", "امشي ياض!", "بلعها!", "تفو عليك!"];
+
+    function gameLoop() {
+        if (!state.active) return;
+        requestAnimationFrame(gameLoop);
+
+        // شاشة سوداء تماماً بدون أي تغيير ألوان
+        ctx.fillStyle = "#000000";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        stars.forEach(s => { s.update(); s.draw(); });
+        player.update();
+
+        if (state.isFiring || keys[' ']) {
+            if (state.fireCooldown <= 0) {
+                projectiles.push(new Projectile(player.x, player.y - 20));
+                state.fireCooldown = state.fireRate;
+            }
+        }
+        if (state.fireCooldown > 0) state.fireCooldown--;
+
+        projectiles.forEach((p, pi) => {
+            p.update();
+            if (p.y < -50) projectiles.splice(pi, 1);
+        });
+
+        if (state.timer % Math.max(15, state.spawnRate - (state.level * 6)) === 0) enemies.push(new Enemy());
+        state.timer++;
+
+        enemies.forEach((e, ei) => {
+            e.update();
+            if (Math.hypot(e.x - player.x, e.y - player.y) < e.radius + 15 && player.invulnerable === 0) {
+                state.lives--; player.invulnerable = 60; updateUI();
+                if (state.lives <= 0) endGame(false);
+            }
+
+            projectiles.forEach((p, pi) => {
+                if (Math.hypot(e.x - p.x, e.y - p.y) < e.radius + 12) {
+                    e.hp--;
+                    projectiles.splice(pi, 1);
+                    if (e.hp <= 0) {
+                        state.kills++;
+                        state.score += 10 * state.level;
+                        
+                        // كلام أبيض سادة بدون ظل نيون ملون
+                        if(Math.random() > 0.6) {
+                            const word = insults[Math.floor(Math.random()*insults.length)];
+                            texts.push({x: e.x, y: e.y, text: word, life: 1.0, color: "#ffffff", size: 24});
+                            speak(word);
+                        }
+
+                        if (state.kills % 5 === 0 && state.kills < FINAL_GOAL) {
+                            state.level++;
+                            texts.push({x: canvas.width/2, y: canvas.height/2, text: `LEVEL ${state.level}`, life: 1.5, color: "#39ff14", size: 45});
+                            speak("مستوى جديد");
+                        }
+
+                        if (state.kills >= FINAL_GOAL) endGame(true);
+                        enemies.splice(ei, 1);
+                        updateUI();
+                    }
+                }
+            });
+            if (e.y > canvas.height + 100) enemies.splice(ei, 1);
+        });
+
+        texts.forEach((t, ti) => {
+            t.y -= 2; t.life -= 0.02;
+            if (t.life <= 0) texts.splice(ti, 1);
+            else {
+                ctx.save(); ctx.globalAlpha = t.life;
+                ctx.fillStyle = t.color;
+                ctx.font = `bold ${t.size || 22}px Arial`;
+                ctx.textAlign = "center";
+                ctx.fillText(t.text, t.x, t.y);
+                ctx.restore();
+            }
+        });
+    }
+
+    function updateUI() {
+        scoreVal.innerText = state.score;
+        levelVal.innerText = `LEVEL ${state.level}`;
+        killsVal.innerText = `Kills: ${state.kills} / ${FINAL_GOAL}`;
+        progressBar.style.width = `${(state.kills / FINAL_GOAL) * 100}%`;
+        const hearts = livesContainer.querySelectorAll('.heart');
+        hearts.forEach((h, i) => h.style.opacity = i < state.lives ? "1" : "0.1");
+    }
+
+    function endGame(isWin) {
+        state.active = false;
+        overlay.classList.remove('hidden');
+        if (isWin) {
+            titleEl.innerText = "🏆 انتصرت! 🏆";
+            winMsg.innerHTML = "ألف مبروك يا وحش!<br>وصلت لـ 50 قتيل.<br><br><span style='font-size: 35px; color: #ff00ff;'>ليك ديلدو هدية 🎁</span>";
+            winMsg.classList.remove('hidden');
+            speak("مبروك يا بطل، قتلت خمسين واحد، ليك ديلدو هدية زي ما طلبت");
+        } else {
+            titleEl.innerText = "انتهت اللعبة";
+            winMsg.classList.add('hidden');
+            speak("خسرت يا فاشل، جرب تاني");
+        }
+    }
+
+    startBtn.addEventListener('click', () => {
+        overlay.classList.add('hidden');
+        state.score = 0; state.kills = 0; state.level = 1; state.lives = 3; state.active = true;
+        player = new Player(); enemies = []; projectiles = []; texts = [];
+        updateUI(); gameLoop();
+    });
+
+    window.addEventListener('keydown', e => keys[e.key] = true);
+    window.addEventListener('keyup', e => keys[e.key] = false);
+
+    const updateTarget = (e) => {
+        const x = e.clientX || (e.touches && e.touches[0].clientX);
+        const y = e.clientY || (e.touches && e.touches[0].clientY);
+        if (x !== undefined && y !== undefined) { player.targetX = x; player.targetY = y; }
+    };
+
+    canvas.addEventListener('mousedown', (e) => { state.isFiring = true; updateTarget(e); });
+    window.addEventListener('mouseup', () => state.isFiring = false);
+    canvas.addEventListener('mousemove', (e) => { if (state.isFiring) updateTarget(e); });
+    canvas.addEventListener('touchstart', (e) => { state.isFiring = true; updateTarget(e); });
+    canvas.addEventListener('touchend', () => state.isFiring = false);
+    canvas.addEventListener('touchmove', e => { updateTarget(e); e.preventDefault(); }, { passive: false });
+
+    function resize() {
+        canvas.width = window.innerWidth; canvas.height = window.innerHeight;
+        stars = []; for(let i=0; i<80; i++) stars.push(new Star());
+    }
+    window.addEventListener('resize', resize);
+    resize();
+</script>
+</body>
+</html>
